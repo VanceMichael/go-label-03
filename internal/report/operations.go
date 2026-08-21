@@ -42,26 +42,9 @@ func (builder Builder) Snapshot(ctx context.Context, tenant string, now time.Tim
 		return Operations{}, fmt.Errorf("%w: report tenant", domain.ErrInvalid)
 	}
 	result := Operations{TenantID: tenant, GeneratedAt: now}
-	queries := []struct {
-		query string
-		args  []any
-		dest  any
-	}{
-		{`SELECT count(*) FROM animal_groups WHERE tenant_id=$1 AND status='active'`, []any{tenant}, &result.ActiveGroups},
-		{`SELECT count(*) FROM feed_plans WHERE tenant_id=$1 AND status='scheduled'`, []any{tenant}, &result.ScheduledPlans},
-		{`SELECT count(*) FROM feed_plans WHERE tenant_id=$1 AND status='completed'`, []any{tenant}, &result.CompletedPlans},
-		{`SELECT COALESCE(sum(available_kg),0) FROM feed_inventory WHERE tenant_id=$1`, []any{tenant}, &result.FeedAvailableKg},
-		{`SELECT COALESCE(sum(reserved_kg),0) FROM feed_inventory WHERE tenant_id=$1`, []any{tenant}, &result.FeedReservedKg},
-		{`SELECT COALESCE(sum(weight_kg),0) FROM manure_batches WHERE tenant_id=$1 AND status IN ('collected','inspected','composting')`, []any{tenant}, &result.CollectedManureKg},
-		{`SELECT COALESCE(sum(output_kg),0) FROM compost_lots WHERE tenant_id=$1 AND status='approved'`, []any{tenant}, &result.ApprovedCompostKg},
-		{`SELECT count(*) FROM outbox_jobs WHERE tenant_id=$1 AND status IN ('pending','retry','running')`, []any{tenant}, &result.PendingJobs},
-		{`SELECT count(*) FROM outbox_jobs WHERE tenant_id=$1 AND status='dead'`, []any{tenant}, &result.DeadJobs},
-		{`SELECT count(*) FROM sessions WHERE tenant_id=$1 AND revoked_at IS NULL AND expires_at>$2`, []any{tenant, now}, &result.ActiveSessions},
-	}
-	for _, query := range queries {
-		if err := builder.DB.Pool.QueryRow(ctx, query.query, query.args...).Scan(query.dest); err != nil {
-			return Operations{}, err
-		}
+	collector := snapshotCollector{database: builder.DB}
+	if err := collector.collect(ctx, tenant, now, &result); err != nil {
+		return Operations{}, err
 	}
 	return result, nil
 }
